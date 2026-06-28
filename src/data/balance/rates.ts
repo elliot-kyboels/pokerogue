@@ -5,9 +5,8 @@
  */
 
 // #region Encounterable properties
-
-/** `64/65536 -> 1/1024` */
-export const BASE_SHINY_CHANCE = 64;
+/** `256/65536 -> 1/256` */
+export const BASE_SHINY_CHANCE = 256;
 
 /** `1 / 256` */
 export const BASE_HIDDEN_ABILITY_RATE = 256;
@@ -38,9 +37,9 @@ export const HATCH_WAVES_LEGENDARY_EGG = 100;
 export const HATCH_WAVES_MANAPHY_EGG = 50;
 
 // Rates for specific random properties in 1/x
-export const GACHA_DEFAULT_SHINY_RATE = 128;
-export const GACHA_SHINY_UP_SHINY_RATE = 64;
-export const SAME_SPECIES_EGG_SHINY_RATE = 12;
+export const GACHA_DEFAULT_SHINY_RATE = 32;
+export const GACHA_SHINY_UP_SHINY_RATE = 16;
+export const SAME_SPECIES_EGG_SHINY_RATE = 3;
 export const SAME_SPECIES_EGG_HA_RATE = 8;
 export const MANAPHY_EGG_MANAPHY_RATE = 8;
 export const GACHA_EGG_HA_RATE = 192;
