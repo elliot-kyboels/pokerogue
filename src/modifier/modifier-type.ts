@@ -2199,9 +2199,9 @@ const modifierTypeInitObj = Object.freeze({
   MINI_BLACK_HOLE: () =>
     new TurnHeldItemTransferModifierType("modifierType:ModifierType.MINI_BLACK_HOLE", "mini_black_hole"),
 
-  VOUCHER: () => new AddVoucherModifierType(VoucherType.REGULAR, 1),
-  VOUCHER_PLUS: () => new AddVoucherModifierType(VoucherType.PLUS, 1),
-  VOUCHER_PREMIUM: () => new AddVoucherModifierType(VoucherType.PREMIUM, 1),
+  VOUCHER: () => new AddVoucherModifierType(VoucherType.REGULAR, 3),
+  VOUCHER_PLUS: () => new AddVoucherModifierType(VoucherType.PLUS, 3),
+  VOUCHER_PREMIUM: () => new AddVoucherModifierType(VoucherType.PREMIUM, 3),
 
   GOLDEN_POKEBALL: () =>
     new ModifierType(
