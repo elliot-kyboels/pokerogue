@@ -6,4 +6,5 @@ export enum DropDownColumn {
   UNLOCKS,
   MISC,
   SORT,
+  BST,
 }

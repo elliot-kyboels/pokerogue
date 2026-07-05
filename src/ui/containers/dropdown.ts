@@ -34,6 +34,13 @@ export enum SortCriteria {
   NAME = 4,
   CAUGHT = 5,
   HATCHED = 6,
+  BST = 7,
+  HP = 8,
+  ATK = 9,
+  DEF = 10,
+  SPATK = 11,
+  SPDEF = 12,
+  SPD = 13,
 }
 
 export class DropDownLabel {

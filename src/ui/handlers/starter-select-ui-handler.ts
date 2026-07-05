@@ -35,6 +35,7 @@ import type { Nature } from "#enums/nature";
 import { Passive as PassiveAttr } from "#enums/passive";
 import { PokemonType } from "#enums/pokemon-type";
 import { SpeciesId } from "#enums/species-id";
+import { getStatKey, Stat } from "#enums/stat";
 import { TextStyle } from "#enums/text-style";
 import { UiMode } from "#enums/ui-mode";
 import { UiTheme } from "#enums/ui-theme";
@@ -210,6 +211,25 @@ const languageSettings: { [key: string]: LanguageSetting } = {
 };
 
 const valueReductionMax = 2;
+
+/** Value ranges for the base stat total (BST) filter. Labels are numeric, so they need no localization. */
+const bstFilterRanges = [
+  { label: "<300", min: 0, max: 299 },
+  { label: "300-399", min: 300, max: 399 },
+  { label: "400-499", min: 400, max: 499 },
+  { label: "500-599", min: 500, max: 599 },
+  { label: "600+", min: 600, max: Number.MAX_SAFE_INTEGER },
+] as const;
+
+/** The {@linkcode Stat} sorted by each per-stat {@linkcode SortCriteria} entry */
+const sortCriteriaToStat: Partial<Record<SortCriteria, Stat>> = {
+  [SortCriteria.HP]: Stat.HP,
+  [SortCriteria.ATK]: Stat.ATK,
+  [SortCriteria.DEF]: Stat.DEF,
+  [SortCriteria.SPATK]: Stat.SPATK,
+  [SortCriteria.SPDEF]: Stat.SPDEF,
+  [SortCriteria.SPD]: Stat.SPD,
+};
 
 // Position of UI elements
 const filterBarHeight = 17;
@@ -500,6 +520,16 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       new DropDown(0, 0, typeOptions, this.updateStarters, DropDownType.HYBRID, 0.5),
     );
 
+    // base stat total filter
+    const bstOptions: DropDownOption[] = bstFilterRanges.map(
+      (range, index) => new DropDownOption(index, new DropDownLabel(range.label)),
+    );
+    this.filterBar.addFilter(
+      DropDownColumn.BST,
+      "BST",
+      new DropDown(0, 0, bstOptions, this.updateStarters, DropDownType.HYBRID),
+    );
+
     // caught filter
     const shiny1Sprite = globalScene.add
       .sprite(0, 0, "shiny_icons")
@@ -611,6 +641,13 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       new DropDownOption(SortCriteria.NAME, new DropDownLabel(i18next.t("filterBar:sortByName"))),
       new DropDownOption(SortCriteria.CAUGHT, new DropDownLabel(i18next.t("filterBar:sortByNumCaught"))),
       new DropDownOption(SortCriteria.HATCHED, new DropDownLabel(i18next.t("filterBar:sortByNumHatched"))),
+      new DropDownOption(SortCriteria.BST, new DropDownLabel("BST")),
+      new DropDownOption(SortCriteria.HP, new DropDownLabel(i18next.t(getStatKey(Stat.HP)))),
+      new DropDownOption(SortCriteria.ATK, new DropDownLabel(i18next.t(getStatKey(Stat.ATK)))),
+      new DropDownOption(SortCriteria.DEF, new DropDownLabel(i18next.t(getStatKey(Stat.DEF)))),
+      new DropDownOption(SortCriteria.SPATK, new DropDownLabel(i18next.t(getStatKey(Stat.SPATK)))),
+      new DropDownOption(SortCriteria.SPDEF, new DropDownLabel(i18next.t(getStatKey(Stat.SPDEF)))),
+      new DropDownOption(SortCriteria.SPD, new DropDownLabel(i18next.t(getStatKey(Stat.SPD)))),
     ];
     this.filterBar.addFilter(
       DropDownColumn.SORT,
@@ -3176,6 +3213,12 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         .getVals(DropDownColumn.TYPES)
         .some(type => container.species.isOfType((type as number) - 1));
 
+      // Base stat total filter
+      const fitsBst = this.filterBar.getVals(DropDownColumn.BST).some(index => {
+        const range = bstFilterRanges[index];
+        return container.species.baseTotal >= range.min && container.species.baseTotal <= range.max;
+      });
+
       // Caught / Shiny filter
       const isNonShinyCaught = !!(caughtAttr & DexAttr.NON_SHINY);
       const isShinyCaught = !!(caughtAttr & DexAttr.SHINY);
@@ -3325,6 +3368,7 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       if (
         fitsGen
         && fitsType
+        && fitsBst
         && fitsCaught
         && fitsPassive
         && fitsCostReduction
@@ -3377,6 +3421,17 @@ export class StarterSelectUiHandler extends MessageUiHandler {
               - globalScene.gameData.dexData[b.species.speciesId].hatchedCount)
             * -sort.dir
           );
+        case SortCriteria.BST:
+          return (a.species.baseTotal - b.species.baseTotal) * -sort.dir;
+        case SortCriteria.HP:
+        case SortCriteria.ATK:
+        case SortCriteria.DEF:
+        case SortCriteria.SPATK:
+        case SortCriteria.SPDEF:
+        case SortCriteria.SPD: {
+          const stat = sortCriteriaToStat[sort.val as SortCriteria]!;
+          return (a.species.getBaseStat(stat) - b.species.getBaseStat(stat)) * -sort.dir;
+        }
       }
       return 0;
     });
