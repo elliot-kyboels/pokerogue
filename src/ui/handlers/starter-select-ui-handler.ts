@@ -34,6 +34,7 @@ import type { MoveId } from "#enums/move-id";
 import type { Nature } from "#enums/nature";
 import { Passive as PassiveAttr } from "#enums/passive";
 import { PokemonType } from "#enums/pokemon-type";
+import { SpeciesFormKey } from "#enums/species-form-key";
 import { SpeciesId } from "#enums/species-id";
 import { getStatKey, Stat } from "#enums/stat";
 import { TextStyle } from "#enums/text-style";
@@ -73,7 +74,7 @@ import {
 } from "#utils/common";
 import type { StarterPreferences } from "#utils/data";
 import { deepCopy, loadStarterPreferences, saveStarterPreferences } from "#utils/data";
-import { getDexNumber, getPokemonSpeciesForm, getPokerusStarters } from "#utils/pokemon-utils";
+import { getDexNumber, getPokemonSpecies, getPokemonSpeciesForm, getPokerusStarters } from "#utils/pokemon-utils";
 import { toCamelCase, toTitleCase } from "#utils/strings";
 import i18next from "i18next";
 import type { GameObjects } from "phaser";
@@ -220,6 +221,29 @@ const bstFilterRanges = [
   { label: "500-599", min: 500, max: 599 },
   { label: "600+", min: 600, max: Number.MAX_SAFE_INTEGER },
 ] as const;
+
+/** Cache for {@linkcode starterLineHasFormKey} lookups; evolution and form data are static */
+const lineFormKeyCache = new Map<string, boolean>();
+
+/**
+ * Check whether a starter or any species in its evolution line has a form whose key starts with the
+ * given prefix (e.g. {@linkcode SpeciesFormKey.MEGA} also matches Mega X/Y variants).
+ */
+function starterLineHasFormKey(speciesId: SpeciesId, formKeyPrefix: string): boolean {
+  const cacheKey = `${speciesId}:${formKeyPrefix}`;
+  let result = lineFormKeyCache.get(cacheKey);
+  if (result === undefined) {
+    const lineIds = [
+      speciesId,
+      ...getPokemonSpecies(speciesId)
+        .getEvolutionLevels()
+        .map(([id]) => id),
+    ];
+    result = lineIds.some(id => getPokemonSpecies(id).forms.some(form => form.formKey.startsWith(formKeyPrefix)));
+    lineFormKeyCache.set(cacheKey, result);
+  }
+  return result;
+}
 
 /** The {@linkcode Stat} sorted by each per-stat {@linkcode SortCriteria} entry */
 const sortCriteriaToStat: Partial<Record<SortCriteria, Stat>> = {
@@ -616,12 +640,25 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       new DropDownLabel(i18next.t("filterBar:pokerus"), undefined, DropDownState.OFF),
       new DropDownLabel(i18next.t("filterBar:hasPokerus"), undefined, DropDownState.ON),
     ];
+    // Mega/G-Max labels are English literals to avoid adding keys to the locales submodule
+    const megaLabels = [
+      new DropDownLabel("Mega", undefined, DropDownState.OFF),
+      new DropDownLabel("Mega - Yes", undefined, DropDownState.ON),
+      new DropDownLabel("Mega - No", undefined, DropDownState.EXCLUDE),
+    ];
+    const gmaxLabels = [
+      new DropDownLabel("G-Max", undefined, DropDownState.OFF),
+      new DropDownLabel("G-Max - Yes", undefined, DropDownState.ON),
+      new DropDownLabel("G-Max - No", undefined, DropDownState.EXCLUDE),
+    ];
     const miscOptions = [
       new DropDownOption("FAVORITE", favoriteLabels),
       new DropDownOption("WIN", winLabels),
       new DropDownOption("HIDDEN_ABILITY", hiddenAbilityLabels),
       new DropDownOption("EGG", eggLabels),
       new DropDownOption("POKERUS", pokerusLabels),
+      new DropDownOption("MEGA", megaLabels),
+      new DropDownOption("GMAX", gmaxLabels),
     ];
     this.filterBar.addFilter(
       DropDownColumn.MISC,
@@ -3365,6 +3402,36 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         return false;
       });
 
+      // Mega Evolution Filter
+      const lineHasMega = starterLineHasFormKey(container.species.speciesId, SpeciesFormKey.MEGA);
+      const fitsMega = this.filterBar.getVals(DropDownColumn.MISC).some(misc => {
+        if (misc.val === "MEGA" && misc.state === DropDownState.ON) {
+          return lineHasMega;
+        }
+        if (misc.val === "MEGA" && misc.state === DropDownState.EXCLUDE) {
+          return !lineHasMega;
+        }
+        if (misc.val === "MEGA" && misc.state === DropDownState.OFF) {
+          return true;
+        }
+        return false;
+      });
+
+      // Gigantamax Filter
+      const lineHasGmax = starterLineHasFormKey(container.species.speciesId, SpeciesFormKey.GIGANTAMAX);
+      const fitsGmax = this.filterBar.getVals(DropDownColumn.MISC).some(misc => {
+        if (misc.val === "GMAX" && misc.state === DropDownState.ON) {
+          return lineHasGmax;
+        }
+        if (misc.val === "GMAX" && misc.state === DropDownState.EXCLUDE) {
+          return !lineHasGmax;
+        }
+        if (misc.val === "GMAX" && misc.state === DropDownState.OFF) {
+          return true;
+        }
+        return false;
+      });
+
       if (
         fitsGen
         && fitsType
@@ -3377,6 +3444,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         && fitsHA
         && fitsEgg
         && fitsPokerus
+        && fitsMega
+        && fitsGmax
       ) {
         this.filteredStarterContainers.push(container);
       }
