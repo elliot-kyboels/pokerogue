@@ -231,6 +231,11 @@ export class UiInputs {
   }
 
   buttonSpeedChange(up = true): void {
+    // On the starter select screen, Speed Up instead toggles the team coverage panel
+    if (up && globalScene.ui?.getHandler() instanceof StarterSelectUiHandler) {
+      globalScene.ui.processInput(Button.SPEED_UP);
+      return;
+    }
     const settingGameSpeed = settingIndex(SettingKeys.Game_Speed);
     const settingOptions = Setting[settingGameSpeed].options;
     let currentSetting = settingOptions.findIndex(item => item.value === globalScene.gameSpeed.toString());
