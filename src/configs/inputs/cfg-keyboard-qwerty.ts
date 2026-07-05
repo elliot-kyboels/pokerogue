@@ -290,7 +290,7 @@ export const CFG_KEYBOARD_QWERTY: KeyboardConfig = {
     KEY_QUOTATION: -1,
     KEY_SHIFT: SettingKeyboard.ALT_BUTTON_STATS,
     KEY_TAB: -1,
-    KEY_TILDE: -1,
+    KEY_TILDE: SettingKeyboard.ALT_BUTTON_SPEED_UP,
     KEY_LEFT_BRACKET: -1,
     KEY_RIGHT_BRACKET: -1,
     KEY_SEMICOLON: -1,
