@@ -36,7 +36,7 @@ import { Passive as PassiveAttr } from "#enums/passive";
 import { PokemonType } from "#enums/pokemon-type";
 import { SpeciesFormKey } from "#enums/species-form-key";
 import { SpeciesId } from "#enums/species-id";
-import { getStatKey, Stat } from "#enums/stat";
+import { getStatKey, PERMANENT_STATS, Stat } from "#enums/stat";
 import { TextStyle } from "#enums/text-style";
 import { UiMode } from "#enums/ui-mode";
 import { UiTheme } from "#enums/ui-theme";
@@ -222,27 +222,81 @@ const bstFilterRanges = [
   { label: "600+", min: 600, max: Number.MAX_SAFE_INTEGER },
 ] as const;
 
-/** Cache for {@linkcode starterLineHasFormKey} lookups; evolution and form data are static */
-const lineFormKeyCache = new Map<string, boolean>();
+/**
+ * Value ranges for the cost filter. Repeated value reductions can push a cost below 1 (e.g. 0.5),
+ * so the first range is open at the bottom. Labels are numeric, so they need no localization.
+ */
+const costFilterRanges = Array.from({ length: 10 }, (_, i) => ({
+  label: `${i + 1}`,
+  min: i === 0 ? 0 : i + 1,
+  max: i === 9 ? Number.MAX_SAFE_INTEGER : i + 1,
+}));
+
+/** Cache for {@linkcode getStarterLineIds}; evolution data is static */
+const starterLineIdsCache = new Map<SpeciesId, SpeciesId[]>();
+
+/** Get a starter species plus every species in its evolution line */
+function getStarterLineIds(speciesId: SpeciesId): SpeciesId[] {
+  let lineIds = starterLineIdsCache.get(speciesId);
+  if (lineIds === undefined) {
+    lineIds = [
+      speciesId,
+      ...getPokemonSpecies(speciesId)
+        .getEvolutionLevels()
+        .map(([id]) => id),
+    ];
+    starterLineIdsCache.set(speciesId, lineIds);
+  }
+  return lineIds;
+}
 
 /**
  * Check whether a starter or any species in its evolution line has a form whose key starts with the
  * given prefix (e.g. {@linkcode SpeciesFormKey.MEGA} also matches Mega X/Y variants).
  */
 function starterLineHasFormKey(speciesId: SpeciesId, formKeyPrefix: string): boolean {
-  const cacheKey = `${speciesId}:${formKeyPrefix}`;
-  let result = lineFormKeyCache.get(cacheKey);
-  if (result === undefined) {
-    const lineIds = [
-      speciesId,
-      ...getPokemonSpecies(speciesId)
-        .getEvolutionLevels()
-        .map(([id]) => id),
-    ];
-    result = lineIds.some(id => getPokemonSpecies(id).forms.some(form => form.formKey.startsWith(formKeyPrefix)));
-    lineFormKeyCache.set(cacheKey, result);
+  return getStarterLineIds(speciesId).some(id =>
+    getPokemonSpecies(id).forms.some(form => form.formKey.startsWith(formKeyPrefix)),
+  );
+}
+
+/** Cache for {@linkcode starterLineMaxBst}; species data is static */
+const lineMaxBstCache = new Map<SpeciesId, number>();
+
+/** Get the highest base stat total among a starter and every species in its evolution line */
+function starterLineMaxBst(speciesId: SpeciesId): number {
+  let maxBst = lineMaxBstCache.get(speciesId);
+  if (maxBst === undefined) {
+    maxBst = Math.max(...getStarterLineIds(speciesId).map(id => getPokemonSpecies(id).baseTotal));
+    lineMaxBstCache.set(speciesId, maxBst);
   }
-  return result;
+  return maxBst;
+}
+
+/** Cache for {@linkcode starterLineBestStats}; species data is static */
+const lineBestStatsCache = new Map<SpeciesId, Set<Stat>>();
+
+/**
+ * Get the set of stats that are the highest base stat of a final evolution in the starter's line.
+ * Ties count for every tied stat, and branched lines (e.g. Eevee's) contribute each branch's best.
+ */
+function starterLineBestStats(speciesId: SpeciesId): Set<Stat> {
+  let bestStats = lineBestStatsCache.get(speciesId);
+  if (bestStats === undefined) {
+    bestStats = new Set();
+    const finalIds = getStarterLineIds(speciesId).filter(id => getPokemonSpecies(id).getEvolutionLevels().length === 0);
+    for (const id of finalIds) {
+      const baseStats = getPokemonSpecies(id).baseStats;
+      const highest = Math.max(...PERMANENT_STATS.map(stat => baseStats[stat]));
+      for (const stat of PERMANENT_STATS) {
+        if (baseStats[stat] === highest) {
+          bestStats.add(stat);
+        }
+      }
+    }
+    lineBestStatsCache.set(speciesId, bestStats);
+  }
+  return bestStats;
 }
 
 /** The {@linkcode Stat} sorted by each per-stat {@linkcode SortCriteria} entry */
@@ -516,7 +570,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
 
     // Create and initialise filter bar
     this.filterBarContainer = globalScene.add.container(0, 0);
-    this.filterBar = new FilterBar(Math.min(speciesContainerX, teamWindowX), 1, 210, filterBarHeight);
+    // Tightened paddings (as on the pokedex screen) to fit the extra Stats and Cost columns
+    this.filterBar = new FilterBar(Math.min(speciesContainerX, teamWindowX), 1, 210, filterBarHeight, 2, 0, 6);
 
     // gen filter
     const genOptions: DropDownOption[] = Array.from(
@@ -544,14 +599,29 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       new DropDown(0, 0, typeOptions, this.updateStarters, DropDownType.HYBRID, 0.5),
     );
 
-    // base stat total filter
-    const bstOptions: DropDownOption[] = bstFilterRanges.map(
+    // stats filter: base stat total ranges and "best stat" entries.
+    // Best-stat option values are "BEST_<stat>" strings so predicates can tell them apart from the
+    // numeric range indices; both groups share the column and compose with AND when both have selections.
+    const statsOptions: DropDownOption[] = [
+      ...bstFilterRanges.map((range, index) => new DropDownOption(index, new DropDownLabel(range.label))),
+      ...PERMANENT_STATS.map(
+        stat => new DropDownOption(`BEST_${stat}`, new DropDownLabel(`Best: ${i18next.t(getStatKey(stat))}`)),
+      ),
+    ];
+    this.filterBar.addFilter(
+      DropDownColumn.BST,
+      "Stats",
+      new DropDown(0, 0, statsOptions, this.updateStarters, DropDownType.HYBRID),
+    );
+
+    // cost filter
+    const costOptions: DropDownOption[] = costFilterRanges.map(
       (range, index) => new DropDownOption(index, new DropDownLabel(range.label)),
     );
     this.filterBar.addFilter(
-      DropDownColumn.BST,
-      "BST",
-      new DropDown(0, 0, bstOptions, this.updateStarters, DropDownType.HYBRID),
+      DropDownColumn.COST,
+      i18next.t("filterBar:sortByCost"),
+      new DropDown(0, 0, costOptions, this.updateStarters, DropDownType.HYBRID),
     );
 
     // caught filter
@@ -679,6 +749,7 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       new DropDownOption(SortCriteria.CAUGHT, new DropDownLabel(i18next.t("filterBar:sortByNumCaught"))),
       new DropDownOption(SortCriteria.HATCHED, new DropDownLabel(i18next.t("filterBar:sortByNumHatched"))),
       new DropDownOption(SortCriteria.BST, new DropDownLabel("BST")),
+      new DropDownOption(SortCriteria.BST_EVOLVED, new DropDownLabel("BST (Evolved)")),
       new DropDownOption(SortCriteria.HP, new DropDownLabel(i18next.t(getStatKey(Stat.HP)))),
       new DropDownOption(SortCriteria.ATK, new DropDownLabel(i18next.t(getStatKey(Stat.ATK)))),
       new DropDownOption(SortCriteria.DEF, new DropDownLabel(i18next.t(getStatKey(Stat.DEF)))),
@@ -3250,10 +3321,26 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         .getVals(DropDownColumn.TYPES)
         .some(type => container.species.isOfType((type as number) - 1));
 
-      // Base stat total filter
-      const fitsBst = this.filterBar.getVals(DropDownColumn.BST).some(index => {
-        const range = bstFilterRanges[index];
-        return container.species.baseTotal >= range.min && container.species.baseTotal <= range.max;
+      // Stats filter: BST range selections and best-stat selections each apply only when present
+      const statsVals = this.filterBar.getVals(DropDownColumn.BST);
+      const selectedBstRanges = statsVals.filter(val => typeof val === "number");
+      const selectedBestStats = statsVals.filter(val => typeof val === "string");
+      const fitsBstRange =
+        selectedBstRanges.length === 0
+        || selectedBstRanges.some(index => {
+          const range = bstFilterRanges[index];
+          return container.species.baseTotal >= range.min && container.species.baseTotal <= range.max;
+        });
+      const lineBestStats = starterLineBestStats(container.species.speciesId);
+      const fitsBestStat =
+        selectedBestStats.length === 0
+        || selectedBestStats.some(val => lineBestStats.has(Number(val.slice("BEST_".length))));
+      const fitsStats = fitsBstRange && fitsBestStat;
+
+      // Cost filter
+      const fitsCost = this.filterBar.getVals(DropDownColumn.COST).some(index => {
+        const range = costFilterRanges[index];
+        return container.cost >= range.min && container.cost <= range.max;
       });
 
       // Caught / Shiny filter
@@ -3435,7 +3522,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       if (
         fitsGen
         && fitsType
-        && fitsBst
+        && fitsStats
+        && fitsCost
         && fitsCaught
         && fitsPassive
         && fitsCostReduction
@@ -3492,6 +3580,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
           );
         case SortCriteria.BST:
           return (a.species.baseTotal - b.species.baseTotal) * -sort.dir;
+        case SortCriteria.BST_EVOLVED:
+          return (starterLineMaxBst(a.species.speciesId) - starterLineMaxBst(b.species.speciesId)) * -sort.dir;
         case SortCriteria.HP:
         case SortCriteria.ATK:
         case SortCriteria.DEF:
@@ -4475,6 +4565,36 @@ export class StarterSelectUiHandler extends MessageUiHandler {
   }
 
   // TODO: Dedupe from pokedex
+  /**
+   * Get the value the starter's icon label should show for the active sort criteria,
+   * or `null` for non-metric sorts (number, cost, name), where the label shows the cost as usual.
+   */
+  private getSortMetricValue(starter: StarterContainer, sortVal: SortCriteria | undefined): number | null {
+    const speciesId = starter.species.speciesId;
+    const stat = sortVal === undefined ? undefined : sortCriteriaToStat[sortVal];
+    if (stat !== undefined) {
+      return starter.species.getBaseStat(stat);
+    }
+    switch (sortVal) {
+      case SortCriteria.BST:
+        return starter.species.baseTotal;
+      case SortCriteria.BST_EVOLVED:
+        return starterLineMaxBst(speciesId);
+      case SortCriteria.CANDY:
+        return globalScene.gameData.starterData[speciesId].candyCount;
+      case SortCriteria.IV: {
+        const ivs = globalScene.gameData.dexData[speciesId].ivs;
+        return Math.round(ivs.reduce((a, b) => a + b, 0) / ivs.length);
+      }
+      case SortCriteria.CAUGHT:
+        return globalScene.gameData.dexData[speciesId].caughtCount;
+      case SortCriteria.HATCHED:
+        return globalScene.gameData.dexData[speciesId].hatchedCount;
+      default:
+        return null;
+    }
+  }
+
   updateStarterValueLabel(starter: StarterContainer): void {
     const speciesId = starter.species.speciesId;
     const baseStarterValue = speciesDataRegistry.getStarterCost(speciesId);
@@ -4483,11 +4603,25 @@ export class StarterSelectUiHandler extends MessageUiHandler {
     }
     const starterValue = globalScene.gameData.getSpeciesStarterValue(speciesId);
     starter.cost = starterValue;
+
+    // When a metric sort is active, the label shows that metric instead of the cost
+    const sortVal = this.filterBar?.getVals(DropDownColumn.SORT)[0]?.val;
+    const metricValue = this.getSortMetricValue(starter, sortVal);
+    if (metricValue != null) {
+      const metricStr = metricValue.toString();
+      starter.label
+        .setText(metricStr)
+        .setFontSize(metricStr.length > 2 ? "22px" : "32px")
+        .setColor(getTextColor(TextStyle.WINDOW))
+        .setShadowColor(getTextColor(TextStyle.WINDOW, true));
+      return;
+    }
+
     let valueStr: string = starterValue.toString();
     if (valueStr.startsWith("0.")) {
       valueStr = valueStr.slice(1);
     }
-    starter.label.setText(valueStr);
+    starter.label.setText(valueStr).setFontSize("32px");
     let textStyle: TextStyle;
     switch (baseStarterValue - starterValue) {
       case 0:

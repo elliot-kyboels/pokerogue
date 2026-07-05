@@ -7,4 +7,5 @@ export enum DropDownColumn {
   MISC,
   SORT,
   BST,
+  COST,
 }

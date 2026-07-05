@@ -41,6 +41,7 @@ export enum SortCriteria {
   SPATK = 11,
   SPDEF = 12,
   SPD = 13,
+  BST_EVOLVED = 14,
 }
 
 export class DropDownLabel {
