@@ -59,6 +59,7 @@ import { PokemonIconAnimHelper, PokemonIconAnimMode } from "#ui/pokemon-icon-ani
 import { ScrollBar } from "#ui/scroll-bar";
 import { StarterContainer } from "#ui/starter-container";
 import { StatsContainer } from "#ui/stats-container";
+import { TeamCoveragePanel, type TeamMemberTypes } from "#ui/team-coverage-panel";
 import { addBBCodeTextObject, addTextObject, getTextColor, updateCandyCountTextStyle } from "#ui/text";
 import { addWindow } from "#ui/ui-theme";
 import { applyChallenges, checkStarterValidForChallenge } from "#utils/challenge-utils";
@@ -299,6 +300,25 @@ function starterLineBestStats(speciesId: SpeciesId): Set<Stat> {
   return bestStats;
 }
 
+/** Cache for {@linkcode starterFinalEvoTypes}; species data is static */
+const finalEvoTypesCache = new Map<SpeciesId, TeamMemberTypes>();
+
+/**
+ * Get the types of the final evolution in the starter's line, choosing the highest-BST branch
+ * for split lines (matching the "BST (Evolved)" sort semantics).
+ */
+function starterFinalEvoTypes(speciesId: SpeciesId): TeamMemberTypes {
+  let types = finalEvoTypesCache.get(speciesId);
+  if (types === undefined) {
+    const finalIds = getStarterLineIds(speciesId).filter(id => getPokemonSpecies(id).getEvolutionLevels().length === 0);
+    const bestId = finalIds.reduce((a, b) => (getPokemonSpecies(b).baseTotal > getPokemonSpecies(a).baseTotal ? b : a));
+    const species = getPokemonSpecies(bestId);
+    types = { type1: species.type1, type2: species.type2 };
+    finalEvoTypesCache.set(speciesId, types);
+  }
+  return types;
+}
+
 /** The {@linkcode Stat} sorted by each per-stat {@linkcode SortCriteria} entry */
 const sortCriteriaToStat: Partial<Record<SortCriteria, Stat>> = {
   [SortCriteria.HP]: Stat.HP,
@@ -469,6 +489,7 @@ export class StarterSelectUiHandler extends MessageUiHandler {
   private starterSelectMessageBox: Phaser.GameObjects.NineSlice;
   private starterSelectMessageBoxContainer: Phaser.GameObjects.Container;
   private statsContainer: StatsContainer;
+  private teamCoveragePanel: TeamCoveragePanel;
   private moveInfoOverlay: MoveInfoOverlay;
 
   private statsMode: boolean;
@@ -1259,6 +1280,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
 
     globalScene.add.existing(this.statsContainer);
 
+    this.teamCoveragePanel = new TeamCoveragePanel(110, 18);
+
     // add the info overlay last to be the top most ui element and prevent the IVs from overlaying this
     this.moveInfoOverlay = new MoveInfoOverlay({
       top: true,
@@ -1324,6 +1347,13 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       // Do not put anything below this unless it must appear below the filter bar.
       this.filterBarContainer,
     ]);
+
+    // The coverage panel goes above the starter grid but below the filter bar's dropdowns
+    this.starterSelectContainer.add(this.teamCoveragePanel);
+    this.starterSelectContainer.moveBelow<Phaser.GameObjects.GameObject>(
+      this.teamCoveragePanel,
+      this.filterBarContainer,
+    );
 
     this.initTutorialOverlay(this.starterSelectContainer);
     this.starterSelectContainer.bringToTop(this.starterSelectMessageBoxContainer);
@@ -1788,6 +1818,9 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         // CANCEL with a filter menu open > close it
         this.filterBar.toggleDropDown(this.filterBarCursor);
         success = true;
+      } else if (this.teamCoveragePanel.visible) {
+        this.toggleTeamCoverage(false);
+        success = true;
       } else if (
         this.filterMode
         && !this.filterBar.getFilter(this.filterBar.getColumn(this.filterBarCursor)).hasDefaultValues()
@@ -1821,6 +1854,9 @@ export class StarterSelectUiHandler extends MessageUiHandler {
         this.setFilterMode(true);
         this.filterBar.toggleDropDown(this.filterBarCursor);
       }
+    } else if (button === Button.SPEED_UP) {
+      this.toggleTeamCoverage();
+      success = true;
     } else if (this.startCursorObj.visible) {
       // this checks to see if the start button is selected
       switch (button) {
@@ -2997,6 +3033,7 @@ export class StarterSelectUiHandler extends MessageUiHandler {
       getPokemonSpeciesForm(species.speciesId, props.formIndex).cry();
     }
     this.updateInstructions();
+    this.updateTeamCoverage();
   }
 
   updatePartyIcon(species: PokemonSpecies, index: number) {
@@ -4562,6 +4599,7 @@ export class StarterSelectUiHandler extends MessageUiHandler {
     }
 
     this.tryUpdateValue();
+    this.updateTeamCoverage();
   }
 
   // TODO: Dedupe from pokedex
@@ -4928,6 +4966,22 @@ export class StarterSelectUiHandler extends MessageUiHandler {
     }
   }
 
+  /** Show or hide the team type-coverage panel, refreshing its contents when opening */
+  private toggleTeamCoverage(on?: boolean): void {
+    const visible = on ?? !this.teamCoveragePanel.visible;
+    if (visible) {
+      this.updateTeamCoverage(true);
+    }
+    this.teamCoveragePanel.setVisible(visible);
+  }
+
+  /** Refresh the team type-coverage panel contents if it is open (or when forced) */
+  private updateTeamCoverage(force = false): void {
+    if (force || this.teamCoveragePanel.visible) {
+      this.teamCoveragePanel.update(this.starterSpecies.map(species => starterFinalEvoTypes(species.speciesId)));
+    }
+  }
+
   showStats(): void {
     if (!this.speciesStarterDexEntry) {
       return;
@@ -4983,6 +5037,8 @@ export class StarterSelectUiHandler extends MessageUiHandler {
     if (this.statsMode) {
       this.toggleStatsMode(false);
     }
+
+    this.teamCoveragePanel.setVisible(false);
   }
 
   checkIconId(
